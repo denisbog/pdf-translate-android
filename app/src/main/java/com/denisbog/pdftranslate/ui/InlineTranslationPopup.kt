@@ -39,8 +39,6 @@ import com.denisbog.pdftranslate.Stage
 import com.denisbog.pdftranslate.pdf.Paragraph
 import com.denisbog.pdftranslate.pdf.TypefaceFamily
 import com.denisbog.pdftranslate.pdf.typefaceFamily
-import com.denisbog.pdftranslate.pdf.typefaceIsBold
-import com.denisbog.pdftranslate.pdf.typefaceIsItalic
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -76,8 +74,9 @@ fun InlineTranslationPopup(
         TypefaceFamily.Mono -> FontFamily.Monospace
         TypefaceFamily.Sans -> FontFamily.SansSerif
     }
-    val fontWeight = if (typefaceIsBold(card.fontName)) FontWeight.SemiBold else FontWeight.Normal
-    val fontStyle = if (typefaceIsItalic(card.fontName)) ComposeFontStyle.Italic else ComposeFontStyle.Normal
+    // Translations are always set in a plain upright face (the same family, never bold/italic).
+    val fontWeight = FontWeight.Normal
+    val fontStyle = ComposeFontStyle.Normal
 
     // Same type size and leading as the paragraph on the page at the current zoom (the page
     // item itself is scaled by the pinch-zoom layer, as is the popup).
@@ -275,7 +274,7 @@ private fun PopupSurface(
                             fontSize = fontSize,
                             lineHeight = lineHeight,
                             fontFamily = family,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Normal,
                             color = Palette.AccentLight,
                             modifier = Modifier.clickable { onRetry() },
                         )

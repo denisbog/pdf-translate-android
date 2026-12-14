@@ -40,15 +40,6 @@ fun typefaceFamily(fontName: String): TypefaceFamily {
     return TypefaceFamily.Sans
 }
 
-fun typefaceIsBold(fontName: String): Boolean {
-    val name = fontName.lowercase()
-    return listOf("bold", "black", "heavy", "semibold", "demi", "extrabold").any { name.contains(it) }
-}
-
-fun typefaceIsItalic(fontName: String): Boolean {
-    val name = fontName.lowercase()
-    return name.contains("italic") || name.contains("oblique")
-}
 
 /** A paragraph of the document: the unit a translation is requested for. */
 data class Paragraph(

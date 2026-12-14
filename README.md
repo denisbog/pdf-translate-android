@@ -13,7 +13,7 @@ document's own format.
   port of the desktop app's reading-order / column / paragraph heuristics.
 - **Tap to select, long-press to translate** — a single tap selects a paragraph (an orange margin bar on the left), following a sentence across column and page breaks; a long press sends the
   selected sentence run to Mistral and opens an inline translation popup next to the paragraph:
-  white paper, drop shadow, the paragraph's own column width as its content measure (plus its inner padding), its font family/size/leading, and
+  white paper, drop shadow, the paragraph's own column width as its content measure (plus its inner padding), its font family (plain upright weight, never bold/italic), size and leading, and
   placed horizontally beside the paragraph when a column-width fits or vertically below/above
   otherwise. Translated paragraphs carry a blue margin bar. Tap a translated paragraph to reopen
   its popup; Retry inside the popup retries a failed request.
