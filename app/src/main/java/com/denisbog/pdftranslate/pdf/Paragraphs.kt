@@ -11,11 +11,44 @@ data class Line(
     val rect: FloatArray,
     val fontStart: Long,
     val fontEnd: Long,
+    val fontName: String = "",
 ) {
     fun height(): Float = max(rect[3] - rect[1], 0.1f)
 }
 
 enum class Kind { Body, Display, Caption }
+
+/** The typographic family a PDF font name names, mirroring the desktop app's typeface.rs. */
+enum class TypefaceFamily { Serif, Sans, Mono }
+
+private val SERIF_TOKENS = listOf(
+    "serif", "slab", "times", "georgia", "garamond", "charter", "roman", "minion", "caslon",
+    "baskerville", "didot", "antiqua", "palatino", "cambria", "constantia", "bookman", "bodoni",
+    "cochin", "newcm", "cmu", "computer modern", "cmr",
+)
+private val MONO_TOKENS = listOf("mono", "courier", "consol", "typewriter", "menlo")
+private val SANS_TOKENS = listOf(
+    "sans", "helvetica", "arial", "grotesk", "grotesque", "gothic", "franklin", "futura",
+    "avenir", "roboto", "inter", "univers", "akkurat", "din", "frutiger", "system",
+)
+
+fun typefaceFamily(fontName: String): TypefaceFamily {
+    val name = fontName.lowercase()
+    if (SERIF_TOKENS.any { name.contains(it) }) return TypefaceFamily.Serif
+    if (MONO_TOKENS.any { name.contains(it) }) return TypefaceFamily.Mono
+    if (SANS_TOKENS.any { name.contains(it) }) return TypefaceFamily.Sans
+    return TypefaceFamily.Sans
+}
+
+fun typefaceIsBold(fontName: String): Boolean {
+    val name = fontName.lowercase()
+    return listOf("bold", "black", "heavy", "semibold", "demi", "extrabold").any { name.contains(it) }
+}
+
+fun typefaceIsItalic(fontName: String): Boolean {
+    val name = fontName.lowercase()
+    return name.contains("italic") || name.contains("oblique")
+}
 
 /** A paragraph of the document: the unit a translation is requested for. */
 data class Paragraph(
@@ -25,6 +58,7 @@ data class Paragraph(
     val lineSpacing: Float,
     val lines: List<Line>,
     val kind: Kind,
+    val fontName: String = "",
 ) {
     val isBody: Boolean get() = kind == Kind.Body
 }
@@ -85,7 +119,15 @@ private fun pushPiece(page: PageText, start: Int, end: Int, out: MutableList<Lin
         text.append(g.text)
     }
     if (text.isNotBlank()) {
-        out.add(Line(text.toString(), floatArrayOf(x0, y0, x1, y1), glyphs[start].font, glyphs[end - 1].font))
+        out.add(
+            Line(
+                text.toString(),
+                floatArrayOf(x0, y0, x1, y1),
+                glyphs[start].font,
+                glyphs[end - 1].font,
+                glyphs[start].fontName,
+            )
+        )
     }
 }
 
@@ -245,7 +287,8 @@ private fun toParagraph(lines: List<Line>): Paragraph? {
         val step = (lines.last().top() - lines.first().top()) / (lines.size - 1).toFloat()
         (step / size).coerceIn(1.0f, 2.5f)
     } else 1.35f
-    return Paragraph(text, rect, size, lineSpacing, lines, Kind.Body)
+    val fontName = lines.firstOrNull { it.fontName.isNotBlank() }?.fontName.orEmpty()
+    return Paragraph(text, rect, size, lineSpacing, lines, Kind.Body, fontName)
 }
 
 private fun columnRoot(parent: IntArray, start: Int): Int {

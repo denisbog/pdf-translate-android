@@ -37,6 +37,7 @@ data class ActiveCard(
     val source: String,
     val size: Float,
     val lineSpacing: Float,
+    val fontName: String,
     /** Location keys (page + paragraph index) of all fragments of the selected run. */
     val parts: List<Long>,
 )
@@ -297,7 +298,17 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val source = run?.text ?: paragraph.text
         val parts = run?.parts?.map { locKey(it.page, it.paragraphIndex) }
             ?: listOf(locKey(pageIndex, paragraphIndex))
-        return ActiveCard(pageIndex, paragraphIndex, key, target, source, paragraph.size, paragraph.lineSpacing, parts)
+        return ActiveCard(
+            pageIndex,
+            paragraphIndex,
+            key,
+            target,
+            source,
+            paragraph.size,
+            paragraph.lineSpacing,
+            paragraph.fontName,
+            parts,
+        )
     }
 
     /** Tap on a paragraph: select it (and open its card if a translation is already known). */

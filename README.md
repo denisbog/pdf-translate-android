@@ -12,9 +12,11 @@ document's own format.
   fonts); the text layer is extracted with PdfBox-Android and grouped into paragraphs using a
   port of the desktop app's reading-order / column / paragraph heuristics.
 - **Tap to select, long-press to translate** — a single tap selects a paragraph (an orange margin bar on the left), following a sentence across column and page breaks; a long press sends the
-  selected sentence run to Mistral and opens the translation card at the bottom of the screen
-  in a serif face at the paragraph's size and leading. Translated paragraphs carry a blue margin
-  bar. Tap a translated paragraph to reopen its card; tap Retry if a request failed.
+  selected sentence run to Mistral and opens an inline translation popup next to the paragraph:
+  white paper, drop shadow, the paragraph's own column width as its content measure (plus its inner padding), its font family/size/leading, and
+  placed horizontally beside the paragraph when a column-width fits or vertically below/above
+  otherwise. Translated paragraphs carry a blue margin bar. Tap a translated paragraph to reopen
+  its popup; Retry inside the popup retries a failed request.
 - **Double-tap for the options** — a double-tap anywhere (or the home screen background) opens
   the translation options panel:
   - **Mistral API key** — the only translation backend. The key is stored in the app's private
@@ -29,6 +31,8 @@ document's own format.
   reopening a PDF or switching back to a language never asks Mistral twice.
 - **Reopens the last document** on launch, and accepts `ACTION_VIEW` PDF intents from other apps.
 - Follows the system light/dark theme.
+- Launcher icon: the desktop app's `languages` glyph (Lucide, ISC) in the app accent blue on
+  a white adaptive-icon background, with a monochrome layer for themed icons.
 
 ## Build & test
 

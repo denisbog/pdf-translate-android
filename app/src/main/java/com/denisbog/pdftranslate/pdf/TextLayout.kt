@@ -12,6 +12,7 @@ data class Glyph(
     val x1: Float,
     val y1: Float,
     val font: Long,
+    val fontName: String = "",
 )
 
 /** Text of one page in reading order, with line numbers and inferred word gaps. */

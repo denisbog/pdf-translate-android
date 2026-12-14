@@ -65,8 +65,11 @@ import androidx.compose.ui.unit.dp
 import com.denisbog.pdftranslate.DocumentState
 import com.denisbog.pdftranslate.PdfViewModel
 import com.denisbog.pdftranslate.Stage
+import com.denisbog.pdftranslate.pdf.Kind
 import com.denisbog.pdftranslate.pdf.PageInfo
 import com.denisbog.pdftranslate.pdf.Paragraph
+import com.denisbog.pdftranslate.pdf.columnOfRect
+import com.denisbog.pdftranslate.pdf.detectColumns
 import com.denisbog.pdftranslate.pdf.locKey
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
@@ -84,10 +87,6 @@ private data class ParagraphOverlay(
 @Composable
 fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
     val listState = rememberLazyListState()
-    val darkTheme = isSystemInDarkTheme()
-    val active = viewModel.active
-    val cardVisible = viewModel.cardVisible
-    val target = viewModel.target
     val zoomState = remember(doc) { mutableFloatStateOf(1f) }
     val panXState = remember(doc) { mutableFloatStateOf(0f) }
 
@@ -96,8 +95,6 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
         val viewportWidthPx = constraints.maxWidth.coerceAtLeast(1)
         val viewportHeightPx = constraints.maxHeight.coerceAtLeast(1)
         val zoom = zoomState.value
-        val screenHeight = with(density) { viewportHeightPx.toDp() }
-        val maxCardHeight = screenHeight * 0.46f
 
         // While zoomed, the list is scaled around its top-left; the extra bottom space makes
         // the last (zoom-1)/zoom part of the visual document reachable by vertical scrolling.
@@ -111,6 +108,19 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
         val renderWidthPx = (ceil(desiredRender / step) * step).toInt()
             .coerceAtMost(maxRenderWidth.toInt())
             .coerceAtLeast(viewportWidthPx)
+        val padPx = with(density) { 10.dp.toPx() }
+        val pageBaseHeights = remember(doc, viewportWidthPx) {
+            doc.pages.map { viewportWidthPx.toFloat() * it.heightPt / it.widthPt.coerceAtLeast(1f) }
+        }
+        val pageBaseTops = remember(pageBaseHeights, padPx) {
+            val tops = FloatArray(pageBaseHeights.size)
+            var y = padPx
+            for (i in tops.indices) {
+                tops[i] = y
+                y += pageBaseHeights[i] + padPx
+            }
+            tops
+        }
 
         Box(
             Modifier
@@ -119,7 +129,7 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                 .pointerInput(doc.file.absolutePath) {
                     detectTapGestures(
                         onDoubleTap = { viewModel.openOptions() },
-                        onTap = {},
+                        onTap = { viewModel.clearSelection() },
                     )
                 }
                 .pointerInput(doc.file.absolutePath, viewportWidthPx, viewportHeightPx) {
@@ -195,7 +205,28 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(doc.pages, key = { it.index }) { page ->
-                        PdfPageItem(doc, page, viewModel, zoomState, renderWidthPx)
+                        PdfPageItem(
+                            doc = doc,
+                            page = page,
+                            viewModel = viewModel,
+                            zoomState = zoomState,
+                            renderWidthPx = renderWidthPx,
+                            visibleRectProvider = {
+                                val z = zoomState.value.coerceAtLeast(1f)
+                                val vw = viewportWidthPx.toFloat()
+                                val vh = viewportHeightPx.toFloat()
+                                val first = listState.firstVisibleItemIndex
+                                val absScroll = (pageBaseTops.getOrNull(first) ?: 0f) +
+                                    listState.firstVisibleItemScrollOffset
+                                val itemTop = pageBaseTops.getOrElse(page.index) { 0f }
+                                floatArrayOf(
+                                    -panXState.value / z,
+                                    absScroll - itemTop,
+                                    (vw - panXState.value) / z,
+                                    absScroll + vh / z - itemTop,
+                                )
+                            },
+                        )
                     }
                 }
             }
@@ -218,23 +249,6 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                 }
             }
         }
-        if (cardVisible && active != null && !viewModel.optionsOpen) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-            ) {
-                TranslationCard(
-                    card = active,
-                    translation = viewModel.translations["${active.target}:${active.key}"],
-                    stage = viewModel.stages["${active.target}:${active.key}"],
-                    darkTheme = darkTheme,
-                    maxCardHeight = maxCardHeight,
-                    onClose = { viewModel.closeCard() },
-                    onRetry = { viewModel.retryActive() },
-                )
-            }
-        }
     }
 }
 
@@ -254,6 +268,28 @@ private fun hitParagraph(
     }
 }
 
+/** The horizontal extent (points) of the column the paragraph sits in. */
+private fun columnRectFor(paragraphs: List<Paragraph>, paragraph: Paragraph): FloatArray {
+    val lines = paragraphs.flatMap { it.lines }
+    if (lines.isNotEmpty()) {
+        val columns = detectColumns(lines)
+        if (columns.isNotEmpty()) {
+            val ci = columnOfRect(paragraph.rect, columns)
+            if (ci != null) {
+                val peers = paragraphs.filter { it.kind == Kind.Body && columnOfRect(it.rect, columns) == ci }
+                if (peers.isNotEmpty()) {
+                    val left = minOf(peers.minOf { it.rect[0] }, paragraph.rect[0])
+                    val right = maxOf(peers.maxOf { it.rect[2] }, paragraph.rect[2])
+                    return floatArrayOf(left, right)
+                }
+                val col = columns[ci]
+                return floatArrayOf(col[0], col[1])
+            }
+        }
+    }
+    return floatArrayOf(paragraph.rect[0], paragraph.rect[2])
+}
+
 @Composable
 private fun PdfPageItem(
     doc: DocumentState,
@@ -261,11 +297,14 @@ private fun PdfPageItem(
     viewModel: PdfViewModel,
     zoomState: State<Float>,
     renderWidthPx: Int,
+    visibleRectProvider: () -> FloatArray,
 ) {
     val paragraphs = doc.paragraphs[page.index]
     val bitmap: ImageBitmap? = doc.bitmaps[page.index]
     val error = doc.errors[page.index]
     val active = viewModel.active
+    val cardVisible = viewModel.cardVisible
+    val optionsOpen = viewModel.optionsOpen
     val target = viewModel.target
     val darkTheme = isSystemInDarkTheme()
     val haptics = LocalHapticFeedback.current
@@ -337,7 +376,16 @@ private fun PdfPageItem(
                         onTap = { offset ->
                             val hit = hitParagraph(paragraphs, offset, size, page)
                             if (hit >= 0 && paragraphs != null) {
-                                viewModel.selectParagraph(page.index, hit, paragraphs[hit])
+                                val loc = locKey(page.index, hit)
+                                val selected = viewModel.active
+                                val popupForThisParagraph = viewModel.cardVisible &&
+                                    selected != null && selected.parts.contains(loc)
+                                if (popupForThisParagraph) {
+                                    // Tapping the paragraph itself (outside its popup) closes the popup.
+                                    viewModel.closeCard()
+                                } else {
+                                    viewModel.selectParagraph(page.index, hit, paragraphs[hit])
+                                }
                             } else {
                                 viewModel.clearSelection()
                             }
@@ -390,6 +438,7 @@ private fun PdfPageItem(
             for (overlay in overlays) {
                 val stage = overlay.stage ?: continue
                 if (!overlay.firstOfRun) continue
+                if (overlay.selected && cardVisible && !optionsOpen) continue
                 val r = overlay.rect
                 val x = (r[0] * pxPerPt).roundToInt().coerceIn(4, (widthPx - 170).coerceAtLeast(4))
                 val below = (r[3] * pxPerPt + gapPx).roundToInt()
@@ -440,6 +489,30 @@ private fun PdfPageItem(
                         }
                     }
                 }
+            }
+        }
+
+        // Inline translation popup next to the selected paragraph (inside the page's scaled
+        // coordinate space, so it tracks pan/zoom and the paragraph it belongs to).
+        if (paragraphs != null && cardVisible && !optionsOpen && active != null && active.page == page.index) {
+            val selectedParagraph = paragraphs.getOrNull(active.paragraphIndex)
+            if (selectedParagraph != null) {
+                val column = remember(paragraphs, active.paragraphIndex) {
+                    columnRectFor(paragraphs, selectedParagraph)
+                }
+                InlineTranslationPopup(
+                    modifier = Modifier.matchParentSize(),
+                    pageWidthPt = page.widthPt,
+                    pageHeightPt = page.heightPt,
+                    pxPerPt = pxPerPt,
+                    paragraph = selectedParagraph,
+                    column = column,
+                    card = active,
+                    translation = viewModel.translations["${active.target}:${active.key}"],
+                    stage = viewModel.stages["${active.target}:${active.key}"],
+                    onRetry = { viewModel.retryActive() },
+                    visibleRectProvider = visibleRectProvider,
+                )
             }
         }
     }

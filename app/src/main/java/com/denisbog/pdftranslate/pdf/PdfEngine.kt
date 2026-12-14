@@ -112,7 +112,7 @@ class PdfEngine(context: Context, file: File) : Closeable {
                     y0 = y - size * 0.82f
                     y1 = y + size * 0.22f
                 }
-                glyphs.add(Glyph(unicode, x0, y0, x1, y1, fontId))
+                glyphs.add(Glyph(unicode, x0, y0, x1, y1, fontId, fontName))
             }
         }
         stripper.setStartPage(index + 1)
