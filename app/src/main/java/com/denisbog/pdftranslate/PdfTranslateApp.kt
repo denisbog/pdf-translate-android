@@ -22,7 +22,10 @@ fun PdfTranslateApp(viewModel: PdfViewModel) {
     val openPdfPicker = { picker.launch(arrayOf("application/pdf", "application/octet-stream")) }
 
     BackHandler(enabled = viewModel.optionsOpen) { viewModel.closeOptions() }
-    BackHandler(enabled = !viewModel.optionsOpen && viewModel.active != null) { viewModel.closeCard() }
+    BackHandler(enabled = !viewModel.optionsOpen && viewModel.cardVisible) { viewModel.closeCard() }
+    BackHandler(enabled = !viewModel.optionsOpen && !viewModel.cardVisible && viewModel.active != null) {
+        viewModel.clearSelection()
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

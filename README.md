@@ -11,19 +11,18 @@ document's own format.
 - **PDF reading** — pages render with Android's native PDF renderer (PDFium, crisp embedded
   fonts); the text layer is extracted with PdfBox-Android and grouped into paragraphs using a
   port of the desktop app's reading-order / column / paragraph heuristics.
-- **Tap a paragraph to translate it** — a single tap on a paragraph marks it, sends it to
-  Mistral, and shows the translation card at the bottom of the screen in a serif face at the
-  paragraph's size and leading. Translated paragraphs carry a blue margin bar; the picked
-  paragraph carries an orange one while it waits. Tap a translated paragraph again to reopen
-  its card; tap Retry if a request failed.
-- **Tap anywhere else for the options** — a tap outside the paragraphs (empty margin, page gap,
-  or the home screen background) opens the translation options panel:
+- **Tap to select, long-press to translate** — a single tap selects a paragraph (an orange margin bar on the left), following a sentence across column and page breaks; a long press sends the
+  selected sentence run to Mistral and opens the translation card at the bottom of the screen
+  in a serif face at the paragraph's size and leading. Translated paragraphs carry a blue margin
+  bar. Tap a translated paragraph to reopen its card; tap Retry if a request failed.
+- **Double-tap for the options** — a double-tap anywhere (or the home screen background) opens
+  the translation options panel:
   - **Mistral API key** — the only translation backend. The key is stored in the app's private
     `SharedPreferences`; the panel shows its last two characters (`Saved (…ab)`) and can clear
     it.
   - **Target language** — the same 11 languages as the desktop app.
-  - **Mistral model** — `Mistral Large` (`mistral-large-latest`) or `Mistral Small`
-    (`mistral-small-latest`); nothing else.
+  - **Mistral model** — `Mistral Small` (`mistral-small-latest`, the default) or `Mistral
+    Large` (`mistral-large-latest`); nothing else.
   - **Open another PDF** — reopens the system document picker.
 - **Cache** — every translation is written per document to a JSON file under
   `files/translations/` keyed by target language and the normalised paragraph text, so

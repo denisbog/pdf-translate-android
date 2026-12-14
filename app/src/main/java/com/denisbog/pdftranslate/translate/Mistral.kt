@@ -26,8 +26,8 @@ val LANGUAGES = listOf(
 data class MistralModel(val id: String, val label: String, val apiModel: String)
 
 val MISTRAL_MODELS = listOf(
-    MistralModel("vibe:mistral-large", "Mistral Large", "mistral-large-latest"),
     MistralModel("vibe:mistral-small", "Mistral Small", "mistral-small-latest"),
+    MistralModel("vibe:mistral-large", "Mistral Large", "mistral-large-latest"),
 )
 
 fun languageName(code: String): String = when (code.substringBefore('-').substringBefore('_')) {

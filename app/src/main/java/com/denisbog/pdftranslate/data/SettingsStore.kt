@@ -15,7 +15,7 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_TARGET, value).apply()
 
     var model: String
-        get() = prefs.getString(KEY_MODEL, "vibe:mistral-large") ?: "vibe:mistral-large"
+        get() = prefs.getString(KEY_MODEL, "vibe:mistral-small") ?: "vibe:mistral-small"
         set(value) = prefs.edit().putString(KEY_MODEL, value).apply()
 
     var lastPdfPath: String?

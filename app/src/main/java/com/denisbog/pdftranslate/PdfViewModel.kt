@@ -17,7 +17,11 @@ import com.denisbog.pdftranslate.data.TranslationStore
 import com.denisbog.pdftranslate.pdf.PageInfo
 import com.denisbog.pdftranslate.pdf.Paragraph
 import com.denisbog.pdftranslate.pdf.PdfEngine
+import com.denisbog.pdftranslate.pdf.SentenceRun
 import com.denisbog.pdftranslate.pdf.contentKey
+import com.denisbog.pdftranslate.pdf.locKey
+import com.denisbog.pdftranslate.pdf.resolvePageRuns
+import com.denisbog.pdftranslate.pdf.resolveRun
 import com.denisbog.pdftranslate.translate.translateParagraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,6 +37,8 @@ data class ActiveCard(
     val source: String,
     val size: Float,
     val lineSpacing: Float,
+    /** Location keys (page + paragraph index) of all fragments of the selected run. */
+    val parts: List<Long>,
 )
 
 sealed class Stage {
@@ -50,6 +56,10 @@ class DocumentState(
     val errors = mutableStateMapOf<Int, String>()
     val loading = mutableStateMapOf<Int, Boolean>()
     val inFlight = HashSet<Int>()
+    val wantedWidths = HashMap<Int, Int>()
+    val textInFlight = HashSet<Int>()
+    /** Sentence run for every loaded paragraph, keyed by [locKey]. */
+    val runOf = mutableStateMapOf<Long, SentenceRun>()
 }
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
@@ -74,7 +84,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     // Translation state, keyed by "<target>:<contentKey>".
     val translations = mutableStateMapOf<String, String>()
     val stages = mutableStateMapOf<String, Stage>()
+    /** The selected paragraph (shown by the orange highlight / margin bar). */
     var active by mutableStateOf<ActiveCard?>(null)
+    /** Whether the translation card for [active] is open. */
+    var cardVisible by mutableStateOf(false)
 
     init {
         settings.lastPdfPath?.let { path ->
@@ -134,6 +147,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         closeEngine()
         document = null
         active = null
+        cardVisible = false
         stages.clear()
         translations.clear()
         viewModelScope.launch {
@@ -166,13 +180,19 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         store = null
     }
 
-    /** Render and extract one page on the background PDF dispatcher (deduplicated). */
+    /**
+     * Render and extract one page on the background PDF dispatcher (deduplicated). When the
+     * requested width is higher than the current bitmap (pinch-to-zoom), the page is rendered
+     * again at the higher resolution for the visible zoom level.
+     */
     fun ensurePage(pageIndex: Int, targetWidthPx: Int) {
         val doc = document ?: return
         val engine = engine ?: return
         val page = doc.pages.getOrNull(pageIndex) ?: return
+        doc.wantedWidths[pageIndex] = targetWidthPx
         val needText = doc.paragraphs[pageIndex] == null
-        val needBitmap = doc.bitmaps[pageIndex] == null
+        val current = doc.bitmaps[pageIndex]
+        val needBitmap = current == null || targetWidthPx > current.width * 1.15f
         if (!needText && !needBitmap) return
         if (!doc.inFlight.add(pageIndex)) return
         doc.loading[pageIndex] = true
@@ -181,7 +201,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val paragraphs = if (needText) engine.readParagraphs(pageIndex) else null
                     val bitmap: Bitmap? = if (needBitmap) {
-                        val scale = (targetWidthPx.toFloat() / max(page.widthPt, 1f)).coerceIn(0.5f, 2.8f)
+                        val wanted = doc.wantedWidths[pageIndex] ?: targetWidthPx
+                        val scale = (wanted.toFloat() / max(page.widthPt, 1f)).coerceIn(0.5f, 4.0f)
                         engine.renderPage(pageIndex, scale)
                     } else null
                     paragraphs to bitmap
@@ -190,31 +211,119 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             doc.inFlight.remove(pageIndex)
             doc.loading.remove(pageIndex)
             result.onSuccess { (paragraphs, bitmap) ->
-                if (paragraphs != null) doc.paragraphs[pageIndex] = paragraphs
-                if (bitmap != null && document === doc) doc.bitmaps[pageIndex] = bitmap.asImageBitmap()
+                if (document !== doc) return@onSuccess
+                if (paragraphs != null) {
+                    doc.paragraphs[pageIndex] = paragraphs
+                    refreshRuns(doc, pageIndex)
+                }
+                if (bitmap != null) {
+                    val existing = doc.bitmaps[pageIndex]
+                    if (existing == null || bitmap.width >= existing.width) {
+                        doc.bitmaps[pageIndex] = bitmap.asImageBitmap()
+                    }
+                }
+                doc.errors.remove(pageIndex)
+                val wanted = doc.wantedWidths[pageIndex] ?: targetWidthPx
+                val have = doc.bitmaps[pageIndex]?.width ?: 0
+                if (wanted > have * 1.15f) ensurePage(pageIndex, wanted)
             }.onFailure { error ->
-                doc.errors[pageIndex] = error.message ?: "could not render page ${pageIndex + 1}"
+                if (document === doc) doc.errors[pageIndex] = error.message ?: "could not render page ${pageIndex + 1}"
             }
         }
+    }
+
+    /** Extract a page's text layer without rendering it (used for runs across a page break). */
+    fun ensureTextPage(pageIndex: Int) {
+        val doc = document ?: return
+        val engine = engine ?: return
+        if (pageIndex !in doc.pages.indices) return
+        if (doc.paragraphs[pageIndex] != null) return
+        if (doc.inFlight.contains(pageIndex)) return
+        if (!doc.textInFlight.add(pageIndex)) return
+        viewModelScope.launch {
+            val result = withContext(pdfDispatcher) {
+                runCatching { engine.readParagraphs(pageIndex) }
+            }
+            doc.textInFlight.remove(pageIndex)
+            result.onSuccess { paragraphs ->
+                if (document !== doc) return@onSuccess
+                doc.paragraphs[pageIndex] = paragraphs
+                refreshRuns(doc, pageIndex)
+            }
+        }
+    }
+
+    /**
+     * Recompute sentence runs for [page] and its neighbours so a paragraph cut by a column or
+     * page break is highlighted and translated as one unit.
+     */
+    private fun refreshRuns(doc: DocumentState, page: Int) {
+        if (document !== doc) return
+        val loaded: Map<Int, List<Paragraph>> = doc.paragraphs
+        for (p in listOf(page - 1, page, page + 1)) {
+            if (p !in doc.pages.indices) continue
+            if (doc.paragraphs[p] == null) continue
+            val runs = resolvePageRuns(loaded, p)
+            for ((loc, run) in runs) doc.runOf[loc] = run
+        }
+        val card = active
+        if (card != null) {
+            val updated = resolveRun(loaded, card.page, card.paragraphIndex)
+            if (updated != null) {
+                val newParts = updated.parts.map { locKey(it.page, it.paragraphIndex) }
+                if (updated.key != card.key || newParts != card.parts) {
+                    active = card.copy(key = updated.key, source = updated.text, parts = newParts)
+                }
+            }
+        }
+    }
+
+    private fun ensureNeighbourText(pageIndex: Int) {
+        ensureTextPage(pageIndex - 1)
+        ensureTextPage(pageIndex + 1)
     }
 
     /** Drop a page's bitmap when its list item leaves composition, to keep memory bounded. */
     fun releaseBitmap(pageIndex: Int) {
         val doc = document ?: return
         doc.bitmaps.remove(pageIndex)
+        doc.wantedWidths.remove(pageIndex)
     }
 
-    /** The reader tapped a paragraph: translate it (or show its cached translation). */
-    fun tapParagraph(pageIndex: Int, paragraphIndex: Int, paragraph: Paragraph) {
-        val key = contentKey(paragraph.text)
-        val targetLang = target
+    private fun cardFor(pageIndex: Int, paragraphIndex: Int, paragraph: Paragraph): ActiveCard {
+        val doc = document
+        val run = doc?.let { resolveRun(it.paragraphs, pageIndex, paragraphIndex) }
+        val key = run?.key ?: contentKey(paragraph.text)
+        val source = run?.text ?: paragraph.text
+        val parts = run?.parts?.map { locKey(it.page, it.paragraphIndex) }
+            ?: listOf(locKey(pageIndex, paragraphIndex))
+        return ActiveCard(pageIndex, paragraphIndex, key, target, source, paragraph.size, paragraph.lineSpacing, parts)
+    }
+
+    /** Tap on a paragraph: select it (and open its card if a translation is already known). */
+    fun selectParagraph(pageIndex: Int, paragraphIndex: Int, paragraph: Paragraph) {
+        val card = cardFor(pageIndex, paragraphIndex, paragraph)
+        active = card
+        val id = tid(card.target, card.key)
+        cardVisible = translations[id] != null || stages[id] != null
+        ensureNeighbourText(pageIndex)
+    }
+
+    /** Long press on a paragraph: select it, open the card and translate it via Mistral. */
+    fun translateParagraph(pageIndex: Int, paragraphIndex: Int, paragraph: Paragraph) {
+        val card = cardFor(pageIndex, paragraphIndex, paragraph)
+        active = card
+        cardVisible = true
+        val key = card.key
+        val targetLang = card.target
         val id = tid(targetLang, key)
-        active = ActiveCard(pageIndex, paragraphIndex, key, targetLang, paragraph.text, paragraph.size, paragraph.lineSpacing)
+        ensureNeighbourText(pageIndex)
         if (translations[id] != null) return
         if (stages[id] is Stage.Translating) return
         val keyText = settings.apiKey
         if (keyText.isEmpty()) {
             active = null
+            cardVisible = false
             optionsMessage = "Set your Mistral API key to translate. Translation uses Mistral only."
             optionsOpen = true
             return
@@ -223,9 +332,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val modelId = model
         val jobDoc = document
         val jobStore = store
+        val sourceText = card.source
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { translateParagraph(keyText, modelId, paragraph.text, targetLang) }
+                runCatching { translateParagraph(keyText, modelId, sourceText, targetLang) }
             }
             result.onSuccess { translation ->
                 if (translation.isNotBlank()) {
@@ -250,11 +360,18 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         stages.remove(tid(card.target, card.key))
         val doc = document ?: return
         val paragraph = doc.paragraphs[card.page]?.getOrNull(card.paragraphIndex) ?: return
-        tapParagraph(card.page, card.paragraphIndex, paragraph)
+        translateParagraph(card.page, card.paragraphIndex, paragraph)
     }
 
+    /** Close the translation card but keep the selected paragraph marked. */
     fun closeCard() {
+        cardVisible = false
+    }
+
+    /** Deselect the paragraph and close the card. */
+    fun clearSelection() {
         active = null
+        cardVisible = false
     }
 
     fun chooseTarget(code: String) {
@@ -263,6 +380,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         settings.target = code
         optionsMessage = null
         active = null
+        cardVisible = false
     }
 
     fun chooseModel(id: String) {

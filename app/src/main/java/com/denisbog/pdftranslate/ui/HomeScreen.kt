@@ -37,11 +37,11 @@ fun HomeScreen(
     onOpenPdf: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Background tap target, underneath the controls: a tap on empty space opens the options.
+        // Background double-tap target, underneath the controls: double-tap opens the options.
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures { viewModel.openOptions() } }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { viewModel.openOptions() }, onTap = {}) }
         )
         Column(
             Modifier
@@ -60,7 +60,7 @@ fun HomeScreen(
             Text("PDF Translate", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Read a PDF and tap a paragraph to see its translation right beside the document.",
+                "Tap a paragraph to select it, long press to translate it, and pinch to zoom.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -104,7 +104,7 @@ fun HomeScreen(
             }
         }
         Text(
-            "Tap anywhere for translation options",
+            "Double-tap anywhere for translation options",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),

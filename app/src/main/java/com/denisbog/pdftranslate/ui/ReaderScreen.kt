@@ -4,6 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -31,37 +36,49 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.denisbog.pdftranslate.DocumentState
 import com.denisbog.pdftranslate.PdfViewModel
 import com.denisbog.pdftranslate.Stage
 import com.denisbog.pdftranslate.pdf.PageInfo
-import com.denisbog.pdftranslate.pdf.contentKey
+import com.denisbog.pdftranslate.pdf.Paragraph
+import com.denisbog.pdftranslate.pdf.locKey
+import kotlinx.coroutines.delay
+import kotlin.math.ceil
 import kotlin.math.roundToInt
-
-private enum class BarKind { None, Translated, Pending }
 
 private data class ParagraphOverlay(
     val index: Int,
     val rect: FloatArray,
-    val bar: BarKind,
+    val translated: Boolean,
+    val selected: Boolean,
     val stage: Stage?,
+    val firstOfRun: Boolean,
 )
 
 @Composable
@@ -69,21 +86,117 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
     val listState = rememberLazyListState()
     val darkTheme = isSystemInDarkTheme()
     val active = viewModel.active
+    val cardVisible = viewModel.cardVisible
     val target = viewModel.target
-    val density = LocalDensity.current
-    val screenHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val zoomState = remember(doc) { mutableFloatStateOf(1f) }
+    val panXState = remember(doc) { mutableFloatStateOf(0f) }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val density = LocalDensity.current
+        val viewportWidthPx = constraints.maxWidth.coerceAtLeast(1)
+        val viewportHeightPx = constraints.maxHeight.coerceAtLeast(1)
+        val zoom = zoomState.value
+        val screenHeight = with(density) { viewportHeightPx.toDp() }
         val maxCardHeight = screenHeight * 0.46f
-        Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+
+        // While zoomed, the list is scaled around its top-left; the extra bottom space makes
+        // the last (zoom-1)/zoom part of the visual document reachable by vertical scrolling.
+        val extraBottomDp = with(density) {
+            (viewportHeightPx * (1f - 1f / zoom).coerceAtLeast(0f)).toDp()
+        }
+        val baseWidthPx = viewportWidthPx.toFloat()
+        val maxRenderWidth = maxOf(baseWidthPx, 2000f).coerceAtMost(2400f).coerceAtLeast(baseWidthPx)
+        val desiredRender = minOf(baseWidthPx * zoom, maxRenderWidth)
+        val step = 180f
+        val renderWidthPx = (ceil(desiredRender / step) * step).toInt()
+            .coerceAtMost(maxRenderWidth.toInt())
+            .coerceAtLeast(viewportWidthPx)
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .pointerInput(doc.file.absolutePath) {
+                    detectTapGestures(
+                        onDoubleTap = { viewModel.openOptions() },
+                        onTap = {},
+                    )
+                }
+                .pointerInput(doc.file.absolutePath, viewportWidthPx, viewportHeightPx) {
+                    val widthPx = viewportWidthPx.toFloat()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startPosition = down.position
+                        var dragging = false
+                        var pinchActive = false
+                        var event: PointerEvent
+                        do {
+                            event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                if (!pinchActive) {
+                                    pinchActive = true
+                                    dragging = false
+                                }
+                                val oldZoom = zoomState.value
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val pan = event.calculatePan()
+                                val zoomChange = event.calculateZoom()
+                                val newZoom = (oldZoom * zoomChange).coerceIn(1f, 5f)
+                                var newPanX = panXState.value + pan.x
+                                var scrollDelta = -pan.y / oldZoom
+                                if (newZoom != oldZoom) {
+                                    // Keep the content point under the pinch centroid fixed.
+                                    val baseX = (centroid.x - newPanX) / oldZoom
+                                    newPanX = centroid.x - baseX * newZoom
+                                    scrollDelta += centroid.y * (1f / oldZoom - 1f / newZoom)
+                                }
+                                panXState.value = newPanX.coerceIn(-(newZoom - 1f) * widthPx, 0f)
+                                if (newZoom != oldZoom) zoomState.value = newZoom
+                                if (scrollDelta != 0f) listState.dispatchRawDelta(scrollDelta)
+                                event.changes.forEach { if (it.pressed) it.consume() }
+                            } else if (pressed.size == 1) {
+                                val change = pressed[0]
+                                if (pinchActive) {
+                                    // The tail of a pinch is not a tap or a one-finger drag.
+                                    change.consume()
+                                } else if (zoomState.value > 1.01f) {
+                                    if (!dragging) {
+                                        val distance = (change.position - startPosition).getDistance()
+                                        if (distance > viewConfiguration.touchSlop) dragging = true
+                                    }
+                                    if (dragging) {
+                                        val delta = change.positionChange()
+                                        val z = zoomState.value.coerceAtLeast(1f)
+                                        panXState.value = (panXState.value + delta.x).coerceIn(-(z - 1f) * widthPx, 0f)
+                                        listState.dispatchRawDelta(-delta.y / z)
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomState.value
+                        scaleY = zoomState.value
+                        translationX = panXState.value
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
             ) {
-                items(doc.pages, key = { it.index }) { page ->
-                    PdfPageItem(doc, page, viewModel)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 10.dp + extraBottomDp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(doc.pages, key = { it.index }) { page ->
+                        PdfPageItem(doc, page, viewModel, zoomState, renderWidthPx)
+                    }
                 }
             }
             if (doc.pages.size > 1) {
@@ -105,7 +218,7 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                 }
             }
         }
-        if (active != null && !viewModel.optionsOpen) {
+        if (cardVisible && active != null && !viewModel.optionsOpen) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -125,14 +238,37 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
     }
 }
 
+private fun hitParagraph(
+    paragraphs: List<Paragraph>?,
+    offset: Offset,
+    size: IntSize,
+    page: PageInfo,
+): Int {
+    val list = paragraphs ?: return -1
+    val xPt = offset.x / size.width.coerceAtLeast(1) * page.widthPt
+    val yPt = offset.y / size.height.coerceAtLeast(1) * page.heightPt
+    return list.indexOfFirst { p ->
+        val r = p.rect
+        xPt >= r[0] - 3f && xPt <= r[2] + 3f &&
+            yPt >= r[1] - 2.5f && yPt <= r[3] + 2.5f
+    }
+}
+
 @Composable
-private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewModel) {
+private fun PdfPageItem(
+    doc: DocumentState,
+    page: PageInfo,
+    viewModel: PdfViewModel,
+    zoomState: State<Float>,
+    renderWidthPx: Int,
+) {
     val paragraphs = doc.paragraphs[page.index]
     val bitmap: ImageBitmap? = doc.bitmaps[page.index]
     val error = doc.errors[page.index]
     val active = viewModel.active
     val target = viewModel.target
     val darkTheme = isSystemInDarkTheme()
+    val haptics = LocalHapticFeedback.current
 
     DisposableEffect(page.index) {
         onDispose { viewModel.releaseBitmap(page.index) }
@@ -149,8 +285,10 @@ private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewMo
         val heightPx = with(density) { maxHeight.roundToPx() }
         val pxPerPt = widthPx.toFloat() / page.widthPt.coerceAtLeast(1f)
 
-        LaunchedEffect(page.index, widthPx) {
-            viewModel.ensurePage(page.index, widthPx)
+        LaunchedEffect(page.index, renderWidthPx) {
+            // Debounce re-renders while the fingers are still pinching.
+            delay(80)
+            viewModel.ensurePage(page.index, renderWidthPx)
         }
 
         // The rendered page, or a loading/error placeholder.
@@ -178,71 +316,71 @@ private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewMo
 
         // Decide each paragraph's mark and stage from the translation store.
         val overlays: List<ParagraphOverlay>? = paragraphs?.mapIndexed { index, paragraph ->
-            val key = contentKey(paragraph.text)
+            val loc = locKey(page.index, index)
+            val run = doc.runOf[loc]
+            val key = run?.key ?: com.denisbog.pdftranslate.pdf.contentKey(paragraph.text)
             val id = "$target:$key"
             val translated = viewModel.translations[id] != null
             val stage = viewModel.stages[id]
-            val isActive = active?.page == page.index && active.paragraphIndex == index && active.target == target
-            val bar = when {
-                translated -> BarKind.Translated
-                isActive -> BarKind.Pending
-                else -> BarKind.None
-            }
-            ParagraphOverlay(index, paragraph.rect, bar, stage)
+            val selected = active != null && active.target == target && active.parts.contains(loc)
+            val firstOfRun = run?.parts?.firstOrNull()
+                ?.let { locKey(it.page, it.paragraphIndex) == loc } ?: true
+            ParagraphOverlay(index, paragraph.rect, translated, selected, stage, firstOfRun)
         }
 
-        // Tap a paragraph -> translate it; tap anywhere else -> translation options.
+        // Tap selects a paragraph (or opens options on empty space); long press translates it.
         Box(
             Modifier
                 .matchParentSize()
                 .pointerInput(page.index, paragraphs, page.widthPt, page.heightPt) {
-                    detectTapGestures { offset ->
-                        val list = paragraphs
-                        if (list == null || list.isEmpty()) {
-                            viewModel.closeCard()
+                    detectTapGestures(
+                        onTap = { offset ->
+                            val hit = hitParagraph(paragraphs, offset, size, page)
+                            if (hit >= 0 && paragraphs != null) {
+                                viewModel.selectParagraph(page.index, hit, paragraphs[hit])
+                            } else {
+                                viewModel.clearSelection()
+                            }
+                        },
+                        onDoubleTap = {
                             viewModel.openOptions()
-                            return@detectTapGestures
-                        }
-                        val xPt = offset.x / size.width.coerceAtLeast(1) * page.widthPt
-                        val yPt = offset.y / size.height.coerceAtLeast(1) * page.heightPt
-                        val hit = list.indexOfFirst { p ->
-                            val r = p.rect
-                            xPt >= r[0] - 3f && xPt <= r[2] + 3f &&
-                                yPt >= r[1] - 2.5f && yPt <= r[3] + 2.5f
-                        }
-                        if (hit >= 0) {
-                            viewModel.tapParagraph(page.index, hit, list[hit])
-                        } else {
-                            viewModel.closeCard()
-                            viewModel.openOptions()
-                        }
-                    }
+                        },
+                        onLongPress = { offset ->
+                            val hit = hitParagraph(paragraphs, offset, size, page)
+                            if (hit >= 0 && paragraphs != null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.translateParagraph(page.index, hit, paragraphs[hit])
+                            }
+                        },
+                    )
                 }
         )
 
-        // Accent bars in the margin: blue for translated, orange for the picked paragraph.
+        // Accent bars and the selection highlight, drawn in the page's own coordinate space.
         if (overlays != null) {
             val accent = if (darkTheme) Palette.AccentDark else Palette.AccentLight
             val pending = Palette.Pending
             Canvas(Modifier.matchParentSize()) {
-                val barWidth = 3.dp.toPx()
-                val offsetPx = 5.dp.toPx()
+                // The page is visually scaled by zoom; divide sizes so their visual weight stays
+                // constant at every zoom level.
+                val z = zoomState.value.coerceAtLeast(1f)
+                val barWidth = 3.dp.toPx() / z
+                val barOffset = 5.dp.toPx() / z
+                val minBarHeight = 8.dp.toPx() / z
                 for (overlay in overlays) {
-                    val color = when (overlay.bar) {
-                        BarKind.Translated -> accent
-                        BarKind.Pending -> pending
-                        BarKind.None -> continue
-                    }
                     val r = overlay.rect
+                    val left = r[0] * pxPerPt
                     val top = r[1] * pxPerPt
-                    val height = ((r[3] - r[1]) * pxPerPt).coerceAtLeast(8.dp.toPx())
-                    val left = (r[0] * pxPerPt - offsetPx).coerceAtLeast(1.dp.toPx())
-                    drawRoundRect(
-                        color = color,
-                        topLeft = Offset(left, top),
-                        size = Size(barWidth, height),
-                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-                    )
+                    val height = (r[3] - r[1]) * pxPerPt
+                    if (overlay.translated || overlay.selected) {
+                        val color = if (overlay.translated) accent else pending
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset((left - barOffset).coerceAtLeast(1f), top),
+                            size = Size(barWidth, height.coerceAtLeast(minBarHeight)),
+                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+                        )
+                    }
                 }
             }
 
@@ -251,6 +389,7 @@ private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewMo
             val chipHeightPx = with(density) { 30.dp.toPx() }
             for (overlay in overlays) {
                 val stage = overlay.stage ?: continue
+                if (!overlay.firstOfRun) continue
                 val r = overlay.rect
                 val x = (r[0] * pxPerPt).roundToInt().coerceIn(4, (widthPx - 170).coerceAtLeast(4))
                 val below = (r[3] * pxPerPt + gapPx).roundToInt()
@@ -260,10 +399,16 @@ private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewMo
                 Box(
                     Modifier
                         .offset { IntOffset(x, y) }
+                        .graphicsLayer {
+                            val z = zoomState.value.coerceAtLeast(1f)
+                            scaleX = 1f / z
+                            scaleY = 1f / z
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { viewModel.tapParagraph(page.index, overlay.index, paragraph) }
+                        ) { viewModel.translateParagraph(page.index, overlay.index, paragraph) }
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -282,17 +427,13 @@ private fun PdfPageItem(doc: DocumentState, page: PageInfo, viewModel: PdfViewMo
                                         "translating…",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 is Stage.Failed -> {
                                     Text(
-                                        "failed — tap to retry",
+                                        "failed — long press to retry",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Palette.Error,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
