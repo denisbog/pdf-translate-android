@@ -1,0 +1,18 @@
+# --- signing and machine-local files: never commit these -----------------------
+*.keystore
+keystore.properties
+local.properties
+
+# --- build output and caches --------------------------------------------------
+build/
+app/build/
+.gradle/
+.kotlin/
+
+# --- packaged artefacts -------------------------------------------------------
+*.apk
+*.aab
+
+# --- test output: test.sh rewrites these on every run --------------------------
+shots/check.png
+shots/check.log
