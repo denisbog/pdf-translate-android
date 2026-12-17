@@ -85,10 +85,29 @@ private data class ParagraphOverlay(
 )
 
 @Composable
-fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
-    val listState = rememberLazyListState()
-    val zoomState = remember(doc) { mutableFloatStateOf(1f) }
-    val panXState = remember(doc) { mutableFloatStateOf(0f) }
+fun ReaderScreen(
+    doc: DocumentState,
+    viewModel: PdfViewModel,
+    sidebarOpen: Boolean,
+    onOpenSidebar: () -> Unit,
+) {
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = doc.scrollIndex,
+        initialFirstVisibleItemScrollOffset = doc.scrollOffset,
+    )
+    val zoomState = remember(doc) { mutableFloatStateOf(doc.zoom) }
+    val panXState = remember(doc) { mutableFloatStateOf(doc.panX) }
+
+    // Remember the reading position, zoom and pan of this document so switching tabs returns
+    // to the same spot.
+    DisposableEffect(doc) {
+        onDispose {
+            doc.scrollIndex = listState.firstVisibleItemIndex
+            doc.scrollOffset = listState.firstVisibleItemScrollOffset
+            doc.zoom = zoomState.floatValue
+            doc.panX = panXState.floatValue
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val density = LocalDensity.current
@@ -128,7 +147,7 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                 .clipToBounds()
                 .pointerInput(doc.file.absolutePath) {
                     detectTapGestures(
-                        onDoubleTap = { viewModel.openOptions() },
+                        onDoubleTap = { onOpenSidebar() },
                         onTap = { viewModel.clearSelection() },
                     )
                 }
@@ -211,6 +230,8 @@ fun ReaderScreen(doc: DocumentState, viewModel: PdfViewModel) {
                             viewModel = viewModel,
                             zoomState = zoomState,
                             renderWidthPx = renderWidthPx,
+                            sidebarOpen = sidebarOpen,
+                            onOpenSidebar = onOpenSidebar,
                             visibleRectProvider = {
                                 val z = zoomState.value.coerceAtLeast(1f)
                                 val vw = viewportWidthPx.toFloat()
@@ -297,20 +318,21 @@ private fun PdfPageItem(
     viewModel: PdfViewModel,
     zoomState: State<Float>,
     renderWidthPx: Int,
+    sidebarOpen: Boolean,
+    onOpenSidebar: () -> Unit,
     visibleRectProvider: () -> FloatArray,
 ) {
     val paragraphs = doc.paragraphs[page.index]
     val bitmap: ImageBitmap? = doc.bitmaps[page.index]
     val error = doc.errors[page.index]
-    val active = viewModel.active
-    val cardVisible = viewModel.cardVisible
-    val optionsOpen = viewModel.optionsOpen
+    val active = doc.active
+    val cardVisible = doc.cardVisible
     val target = viewModel.target
     val darkTheme = isSystemInDarkTheme()
     val haptics = LocalHapticFeedback.current
 
-    DisposableEffect(page.index) {
-        onDispose { viewModel.releaseBitmap(page.index) }
+    DisposableEffect(doc, page.index) {
+        onDispose { viewModel.releaseBitmap(doc, page.index) }
     }
 
     BoxWithConstraints(
@@ -327,7 +349,7 @@ private fun PdfPageItem(
         LaunchedEffect(page.index, renderWidthPx) {
             // Debounce re-renders while the fingers are still pinching.
             delay(80)
-            viewModel.ensurePage(page.index, renderWidthPx)
+            viewModel.ensurePage(doc, page.index, renderWidthPx)
         }
 
         // The rendered page, or a loading/error placeholder.
@@ -359,8 +381,8 @@ private fun PdfPageItem(
             val run = doc.runOf[loc]
             val key = run?.key ?: com.denisbog.pdftranslate.pdf.contentKey(paragraph.text)
             val id = "$target:$key"
-            val translated = viewModel.translations[id] != null
-            val stage = viewModel.stages[id]
+            val translated = doc.translations[id] != null
+            val stage = doc.stages[id]
             val selected = active != null && active.target == target && active.parts.contains(loc)
             val firstOfRun = run?.parts?.firstOrNull()
                 ?.let { locKey(it.page, it.paragraphIndex) == loc } ?: true
@@ -377,8 +399,8 @@ private fun PdfPageItem(
                             val hit = hitParagraph(paragraphs, offset, size, page)
                             if (hit >= 0 && paragraphs != null) {
                                 val loc = locKey(page.index, hit)
-                                val selected = viewModel.active
-                                val popupForThisParagraph = viewModel.cardVisible &&
+                                val selected = doc.active
+                                val popupForThisParagraph = doc.cardVisible &&
                                     selected != null && selected.parts.contains(loc)
                                 if (popupForThisParagraph) {
                                     // Tapping the paragraph itself (outside its popup) closes the popup.
@@ -391,7 +413,7 @@ private fun PdfPageItem(
                             }
                         },
                         onDoubleTap = {
-                            viewModel.openOptions()
+                            onOpenSidebar()
                         },
                         onLongPress = { offset ->
                             val hit = hitParagraph(paragraphs, offset, size, page)
@@ -438,7 +460,7 @@ private fun PdfPageItem(
             for (overlay in overlays) {
                 val stage = overlay.stage ?: continue
                 if (!overlay.firstOfRun) continue
-                if (overlay.selected && cardVisible && !optionsOpen) continue
+                if (overlay.selected && cardVisible && !sidebarOpen) continue
                 val r = overlay.rect
                 val x = (r[0] * pxPerPt).roundToInt().coerceIn(4, (widthPx - 170).coerceAtLeast(4))
                 val below = (r[3] * pxPerPt + gapPx).roundToInt()
@@ -494,7 +516,7 @@ private fun PdfPageItem(
 
         // Inline translation popup next to the selected paragraph (inside the page's scaled
         // coordinate space, so it tracks pan/zoom and the paragraph it belongs to).
-        if (paragraphs != null && cardVisible && !optionsOpen && active != null && active.page == page.index) {
+        if (paragraphs != null && cardVisible && !sidebarOpen && active != null && active.page == page.index) {
             val selectedParagraph = paragraphs.getOrNull(active.paragraphIndex)
             if (selectedParagraph != null) {
                 val column = remember(paragraphs, active.paragraphIndex) {
@@ -508,8 +530,8 @@ private fun PdfPageItem(
                     paragraph = selectedParagraph,
                     column = column,
                     card = active,
-                    translation = viewModel.translations["${active.target}:${active.key}"],
-                    stage = viewModel.stages["${active.target}:${active.key}"],
+                    translation = doc.translations["${active.target}:${active.key}"],
+                    stage = doc.stages["${active.target}:${active.key}"],
                     onRetry = { viewModel.retryActive() },
                     visibleRectProvider = visibleRectProvider,
                 )

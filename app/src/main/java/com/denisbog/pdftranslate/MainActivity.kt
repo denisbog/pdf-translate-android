@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
         }
         hideSystemBars()
         setContent {
-            AppTheme {
+            AppTheme(themeMode = viewModel.themeMode) {
                 PdfTranslateApp(viewModel)
             }
         }

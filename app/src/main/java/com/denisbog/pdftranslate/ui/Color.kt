@@ -15,8 +15,9 @@ object Palette {
     val TextMutedLight = Color(0xFF5E5E66)
     val FaintLight = Color(0xFF6B6B73)
 
-    val PasteboardDark = Color(0xFF19191C)
-    val SurfaceDark = Color(0xFF26262A)
+    // Pure black background/surface for OLED-friendly dark mode; cards stay slightly lifted.
+    val PasteboardDark = Color(0xFF000000)
+    val SurfaceDark = Color(0xFF000000)
     val CardDark = Color(0xFF2E2E33)
     val BorderDark = Color(0xFF3C3C43)
     val TextDark = Color(0xFFE8E8EA)

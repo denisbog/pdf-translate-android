@@ -17,20 +17,26 @@ document's own format.
   placed horizontally beside the paragraph when a column-width fits or vertically below/above
   otherwise. Translated paragraphs carry a blue margin bar. Tap a translated paragraph to reopen
   its popup; Retry inside the popup retries a failed request.
-- **Double-tap for the options** — a double-tap anywhere (or the home screen background) opens
-  the translation options panel:
+- **Double-tap for the properties sidebar** — a double-tap anywhere (or the home screen button)
+  opens the sidebar modelled on `../android-app-template` (drawer gestures, scrim, back,
+  scrollable panel):
+  - **Open documents** — every PDF opened in the session stays open; tap one to jump to it,
+    close one with its ×. Each document keeps its own scroll position, zoom, selection,
+    translation cache and rendered pages.
   - **Mistral API key** — the only translation backend. The key is stored in the app's private
     `SharedPreferences`; the panel shows its last two characters (`Saved (…ab)`) and can clear
     it.
   - **Target language** — the same 11 languages as the desktop app.
   - **Mistral model** — `Mistral Small` (`mistral-small-latest`, the default) or `Mistral
     Large` (`mistral-large-latest`); nothing else.
-  - **Open another PDF** — reopens the system document picker.
+  - **Colour scheme** — `System`, `Light` or `Dark`; dark uses a pure black background for
+    OLED screens.
+  - **Open another PDF** — opens the picker and adds the chosen PDF as another open document.
 - **Cache** — every translation is written per document to a JSON file under
   `files/translations/` keyed by target language and the normalised paragraph text, so
   reopening a PDF or switching back to a language never asks Mistral twice.
-- **Reopens the last document** on launch, and accepts `ACTION_VIEW` PDF intents from other apps.
-- Follows the system light/dark theme.
+- **Reopens the last active document** on launch, and accepts `ACTION_VIEW` PDF intents from other apps (each opens as another document).
+- **Colour scheme** — follows the system by default; can be pinned to Light or pure-black Dark in the properties sidebar.
 - Launcher icon: the desktop app's `languages` glyph (Lucide, ISC) in the app accent blue on
   a white adaptive-icon background, with a monochrome layer for themed icons.
 
@@ -54,9 +60,9 @@ API (minSdk 32).
 
 | path | role |
 |---|---|
-| `PdfViewModel.kt` | document lifecycle, lazy page render/text extraction, translation jobs, cache, options state |
+| `PdfViewModel.kt` | multi-document lifecycle (`DocumentState` per open PDF), lazy page render/text extraction, translation jobs, cache, sidebar state |
 | `pdf/PdfEngine.kt` | PdfBox-Android text layer extraction + PDFium page rasterisation |
 | `pdf/TextLayout.kt` `pdf/Paragraphs.kt` | port of the desktop glyph layout, columns, reading order and paragraph grouping |
-| `translate/Mistral.kt` | Mistral chat-completions client, sentence splitting, numbered-line parsing (handles thinking + text content parts) |
+| `ui/` | full-screen reader, page overlay marks/chips, translation popup, properties sidebar (documents + settings + theme), home screen, sidebar drawer |
 | `data/SettingsStore.kt` `data/TranslationStore.kt` | preferences and the JSON translation cache |
-| `ui/` | full-screen reader, page overlay marks/chips, translation card, options panel, home screen |
+| `translate/Mistral.kt` | Mistral chat-completions client, sentence splitting, numbered-line parsing (handles thinking + text content parts) |

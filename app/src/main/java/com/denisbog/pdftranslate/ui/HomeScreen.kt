@@ -41,7 +41,7 @@ fun HomeScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { viewModel.openOptions() }, onTap = {}) }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { viewModel.openSidebar() }, onTap = {}) }
         )
         Column(
             Modifier
@@ -94,7 +94,7 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            TextButton(onClick = { viewModel.openOptions() }) {
+            TextButton(onClick = { viewModel.openSidebar() }) {
                 Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -104,7 +104,7 @@ fun HomeScreen(
             }
         }
         Text(
-            "Double-tap anywhere for translation options",
+            "Double-tap anywhere for properties",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
