@@ -5,8 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,10 +75,12 @@ class DocumentState(
     val stages = mutableStateMapOf<String, Stage>()
     var active by mutableStateOf<ActiveCard?>(null)
     var cardVisible by mutableStateOf(false)
-    var scrollIndex by mutableIntStateOf(0)
-    var scrollOffset by mutableIntStateOf(0)
-    var zoom by mutableFloatStateOf(1f)
-    var panX by mutableFloatStateOf(0f)
+    // Reading position / view state: plain vars (read once when the reader composes, saved
+    // when it leaves composition, so updating them while scrolling never recomposes).
+    var scrollIndex = 0
+    var scrollOffset = 0
+    var zoom = 1f
+    var panX = 0f
 
     val id: String get() = file.absolutePath
 }
@@ -205,6 +205,9 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             loadingPaths.remove(path)
             result.onSuccess { (loaded, translationStore) ->
                 val doc = DocumentState(name, file, loaded.pages, loaded, translationStore)
+                doc.scrollIndex = settings.pageFor(path)
+                    .coerceIn(0, (loaded.pages.size - 1).coerceAtLeast(0))
+                doc.scrollOffset = settings.offsetFor(path)
                 doc.translations.putAll(translationStore.snapshot())
                 documents.add(doc)
                 document = doc
@@ -249,6 +252,13 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch(pdfDispatcher) { runCatching { target.engine.close() } }
+    }
+
+    /** Persist and remember where the reader currently is in [doc]. */
+    fun rememberReadingPosition(doc: DocumentState, page: Int, offset: Int) {
+        doc.scrollIndex = page
+        doc.scrollOffset = offset
+        settings.saveReadingPosition(doc.file.absolutePath, page, offset)
     }
 
     /**

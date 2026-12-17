@@ -40,6 +40,21 @@ class SettingsStore(context: Context) {
             ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
             ?: ThemeMode.System
         set(value) = prefs.edit().putString(KEY_THEME, value.name).apply()
+    /** Last reading page/offset for a document path, persisted across app restarts. */
+    fun pageFor(path: String): Int = prefs.getInt(pageKey(path), 0).coerceAtLeast(0)
+
+    fun offsetFor(path: String): Int = prefs.getInt(offsetKey(path), 0).coerceAtLeast(0)
+
+    fun saveReadingPosition(path: String, page: Int, offset: Int) {
+        prefs.edit()
+            .putInt(pageKey(path), page.coerceAtLeast(0))
+            .putInt(offsetKey(path), offset.coerceAtLeast(0))
+            .apply()
+    }
+
+    private fun pageKey(path: String) = "page:$path"
+    private fun offsetKey(path: String) = "offset:$path"
+
     fun keyTail(): String? {
         val key = apiKey
         if (key.isEmpty()) return null

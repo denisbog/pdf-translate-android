@@ -41,6 +41,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -72,6 +73,7 @@ import com.denisbog.pdftranslate.pdf.columnOfRect
 import com.denisbog.pdftranslate.pdf.detectColumns
 import com.denisbog.pdftranslate.pdf.locKey
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -102,11 +104,24 @@ fun ReaderScreen(
     // to the same spot.
     DisposableEffect(doc) {
         onDispose {
-            doc.scrollIndex = listState.firstVisibleItemIndex
-            doc.scrollOffset = listState.firstVisibleItemScrollOffset
             doc.zoom = zoomState.floatValue
             doc.panX = panXState.floatValue
+            viewModel.rememberReadingPosition(
+                doc,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
         }
+    }
+
+    // Persist the current page as soon as it changes, so force-stopping / killing the app
+    // still restores the page that was being read.
+    LaunchedEffect(doc, listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { page ->
+                viewModel.rememberReadingPosition(doc, page, listState.firstVisibleItemScrollOffset)
+            }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
