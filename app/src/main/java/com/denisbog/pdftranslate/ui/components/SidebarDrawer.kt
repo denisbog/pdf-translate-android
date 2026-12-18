@@ -130,7 +130,8 @@ class SidebarDrawerState(panelWidthPx: Float) {
     private var cornerPx: Float = 0f
 
     fun updateMetrics(screenWidthPx: Float, cornerRadiusPx: Float) {
-        if (screenWidthPx > 0f) contentShiftPx = screenWidthPx * 0.8f + 16f
+        // The content shift is the panel width (+ corner), set by updateShift; in landscape
+        // screenWidthPx is much larger than the panel and must not overwrite it.
         if (cornerRadiusPx > 0f) cornerPx = cornerRadiusPx
     }
 

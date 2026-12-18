@@ -9,6 +9,13 @@ enum class ThemeMode(val label: String) {
     Dark("Dark"),
 }
 
+/** How the app picks portrait/landscape; the choice is remembered between launches. */
+enum class DisplayMode(val label: String) {
+    Auto("Auto"),
+    Portrait("Portrait"),
+    Landscape("Landscape"),
+}
+
 /** Everything remembered between launches, in the app's private SharedPreferences. */
 class SettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("pdf_translate", Context.MODE_PRIVATE)
@@ -40,6 +47,16 @@ class SettingsStore(context: Context) {
             ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } }
             ?: ThemeMode.System
         set(value) = prefs.edit().putString(KEY_THEME, value.name).apply()
+
+
+    /** Last device orientation observed while in Auto mode (Portrait/Landscape). */
+    var lastOrientation: DisplayMode?
+        get() = prefs.getString(KEY_LAST_ORIENTATION, null)
+            ?.let { name -> DisplayMode.entries.firstOrNull { it.name == name && it != DisplayMode.Auto } }
+        set(value) = prefs.edit().apply {
+            if (value == null || value == DisplayMode.Auto) remove(KEY_LAST_ORIENTATION)
+            else putString(KEY_LAST_ORIENTATION, value.name)
+        }.apply()
     /** Last reading page/offset for a document path, persisted across app restarts. */
     fun pageFor(path: String): Int = prefs.getInt(pageKey(path), 0).coerceAtLeast(0)
 
@@ -68,5 +85,6 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_PDF = "last_pdf_path"
         const val KEY_LAST_NAME = "last_pdf_name"
         const val KEY_THEME = "theme_mode"
+        const val KEY_LAST_ORIENTATION = "last_orientation"
     }
 }

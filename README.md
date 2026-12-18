@@ -37,6 +37,7 @@ document's own format.
   reopening a PDF or switching back to a language never asks Mistral twice.
 - **Reopens the last active document on the page where you left it**, and accepts `ACTION_VIEW` PDF intents from other apps (each opens as another document). Per-document page/scroll position is persisted, so reopening a document later also returns to that page.
 - **Colour scheme** — follows the system by default; can be pinned to Light or pure-black Dark in the properties sidebar.
+- **Display orientation** — follows the system orientation; the last OS-applied orientation is remembered and used as the initial layout on the next launch. With rotation lock on, the app mirrors that orientation into the system rotation preference (using *Modify system settings*, requested once or from the sidebar's **Allow rotation control** row) so Android's rotate-suggestion button still appears and changes layout only when tapped. With auto-rotate on, control returns to the OS normally. OS configuration changes are intercepted via `onConfigurationChanged`.
 - Launcher icon: the desktop app's `languages` glyph (Lucide, ISC) in the app accent blue on
   a white adaptive-icon background, with a monochrome layer for themed icons.
 

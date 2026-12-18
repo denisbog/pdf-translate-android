@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.denisbog.pdftranslate.data.SettingsStore
+import com.denisbog.pdftranslate.data.DisplayMode
 import com.denisbog.pdftranslate.data.ThemeMode
 import com.denisbog.pdftranslate.data.TranslationStore
 import com.denisbog.pdftranslate.pdf.PageInfo
@@ -108,6 +109,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     var apiKeyTail by mutableStateOf(settings.keyTail())
     var lastPdfName by mutableStateOf(settings.lastPdfName)
     var themeMode by mutableStateOf(settings.themeMode)
+    var lastOrientation by mutableStateOf(settings.lastOrientation)
 
     /** Convenience views of the active document. */
     val active: ActiveCard? get() = document?.active
@@ -484,6 +486,16 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseTheme(mode: ThemeMode) {
         themeMode = mode
         settings.themeMode = mode
+    }
+
+
+    /** Called when the phone's physical orientation changes in Auto mode. */
+    fun rememberDeviceOrientation(mode: DisplayMode) {
+        if (mode == DisplayMode.Auto) return
+        if (lastOrientation != mode) {
+            lastOrientation = mode
+            settings.lastOrientation = mode
+        }
     }
 
     fun saveApiKey(key: String) {
